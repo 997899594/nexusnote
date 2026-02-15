@@ -1,18 +1,18 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import { SessionProvider } from "next-auth/react";
-import { AppSidebar } from "@/features/shared/components/layout/AppSidebar";
-import { MobileNav } from "@/features/shared/components/layout/MobileNav";
 import { ThemeProvider } from "@/features/shared/components/layout/ThemeProvider";
 import { PWAProvider } from "@/features/shared/components/pwa/PWAProvider";
 import { Toaster } from "@/features/shared/components/ui/Toast";
+import { KeyboardShortcutsProvider } from "@/features/shared/components/KeyboardShortcuts";
+import { CommandPalette } from "@/features/shared/components/CommandPalette";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "NexusNote - AI Course Engine",
-  description: "Pure focus learning driven by AI.",
+  title: "NexusNote - AI 驱动的第二大脑",
+  description: "智能学习与知识管理平台",
   manifest: "/manifest.json",
   themeColor: "#000000",
   appleWebApp: {
@@ -38,13 +38,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className={inter.className}>
         <PWAProvider>
           <SessionProvider>
-            <ThemeProvider attribute="class" defaultTheme="light">
-              <div className="flex h-screen bg-background">
-                <AppSidebar />
-                <main className="flex-1 min-h-screen pb-safe-bottom md:pb-0">{children}</main>
-                <MobileNav />
-              </div>
-              <Toaster />
+            <ThemeProvider attribute="class" defaultTheme="light" enableSystem>
+              <KeyboardShortcutsProvider>
+                <div className="min-h-screen bg-background text-foreground">
+                  {children}
+                </div>
+                <CommandPalette />
+                <Toaster />
+              </KeyboardShortcutsProvider>
             </ThemeProvider>
           </SessionProvider>
         </PWAProvider>
