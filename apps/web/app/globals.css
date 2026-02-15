@@ -20,6 +20,10 @@
     --accent-foreground: 240 5.9% 10%;
     --ring: 217 91% 60%;
     --radius: 0.5rem;
+
+    /* Aliases for migration - surface -> background/muted */
+    --surface: var(--background);
+    --surface-50: var(--muted);
   }
 
   .dark {
@@ -38,6 +42,10 @@
     --accent: 240 3.7% 15.9%;
     --accent-foreground: 0 0% 98%;
     --ring: 217 91% 65%;
+
+    /* Aliases for migration - surface -> background/muted */
+    --surface: var(--background);
+    --surface-50: var(--muted);
   }
 
   * {
