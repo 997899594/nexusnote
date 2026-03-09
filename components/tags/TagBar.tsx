@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { PendingTagsPopover, TagBadge } from "./index";
 
 interface DocumentTag {
@@ -17,7 +17,7 @@ export function TagBar({ documentId }: TagBarProps) {
   const [tags, setTags] = useState<DocumentTag[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchTags = async () => {
+  const fetchTags = useCallback(async () => {
     try {
       const res = await fetch(`/api/documents/${documentId}/tags`);
       const data = await res.json();
@@ -27,7 +27,7 @@ export function TagBar({ documentId }: TagBarProps) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [documentId]);
 
   useEffect(() => {
     fetchTags();

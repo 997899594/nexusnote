@@ -69,7 +69,7 @@ const mainVariants = {
 };
 
 export function LearnClient({
-  sessionId,
+  sessionId: _sessionId,
   courseTitle,
   chapters,
   chapterDocs,

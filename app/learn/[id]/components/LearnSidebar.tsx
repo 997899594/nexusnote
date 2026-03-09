@@ -29,7 +29,7 @@ const itemVariants = {
 
 export function LearnSidebar({ courseTitle, width }: LearnSidebarProps) {
   const router = useRouter();
-  const { chapters, completedChapters, currentChapterIndex } = useLearnStore();
+  const { chapters, completedChapters } = useLearnStore();
 
   const completedCount = completedChapters.size;
   const totalCount = chapters.length;

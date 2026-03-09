@@ -89,7 +89,6 @@ function InterviewContent() {
   const sendMessage = interview.sendMessage;
   const status = interview.status;
   const isLoading = interview.isLoading;
-  const addToolOutput = interview.addToolOutput;
 
   const chatMessages = messages.filter((m: UIMessage) => m.role !== "system");
 
@@ -176,9 +175,9 @@ function InterviewContent() {
                   return (
                     <div className="flex items-center gap-2 mt-1">
                       <div className="flex gap-1">
-                        {Array.from({ length: Math.min(userMessageCount, 6) }, (_, i) => (
+                        {[1, 2, 3, 4, 5, 6].slice(0, Math.min(userMessageCount, 6)).map((step) => (
                           <motion.div
-                            key={i}
+                            key={`progress-dot-${userMessageCount}-${step}`}
                             initial={{ scale: 0, opacity: 0 }}
                             animate={{ scale: 1, opacity: 1 }}
                             className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent)]"
@@ -259,7 +258,6 @@ function InterviewContent() {
                 key={msg.id}
                 message={msg}
                 onSendReply={(text) => sendMessage({ text })}
-                addToolOutput={addToolOutput}
                 isStreaming={isLoading && index === chatMessages.length - 1}
               />
             ))}
@@ -286,6 +284,7 @@ function InterviewContent() {
                 className="flex-1 bg-transparent border-none outline-none text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] resize-none min-h-[24px] max-h-[120px]"
               />
               <motion.button
+                type="button"
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
                 onClick={handleSubmit}

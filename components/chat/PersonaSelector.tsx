@@ -62,6 +62,7 @@ export function PersonaSelector({
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {personas.map((persona) => (
           <button
+            type="button"
             key={persona.id}
             onClick={() => handleSelect(persona.slug)}
             disabled={disabled}
@@ -150,21 +151,29 @@ export function PersonaSelector({
         </span>
         <span className="font-medium text-sm text-[var(--color-text)]">{currentPersona?.name}</span>
         <svg
+          aria-hidden="true"
           className={`w-4 h-4 transition-transform text-[var(--color-text-muted)] ${isOpen ? "rotate-180" : ""}`}
           fill="none"
           stroke="currentColor"
           viewBox="0 0 24 24"
         >
+          <title>切换人格菜单</title>
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
         </svg>
       </button>
 
       {isOpen && (
         <>
-          <div className="fixed inset-0 z-10" onClick={() => setIsOpen(false)} />
+          <button
+            type="button"
+            aria-label="关闭人格菜单"
+            className="fixed inset-0 z-10"
+            onClick={() => setIsOpen(false)}
+          />
           <div className="absolute z-20 mt-1 w-56 bg-[var(--color-surface)] rounded-lg shadow-lg border border-[var(--color-border)] py-1 max-h-80 overflow-y-auto">
             {personas.map((persona) => (
               <button
+                type="button"
                 key={persona.id}
                 onClick={() => handleSelect(persona.slug)}
                 disabled={disabled}
@@ -193,10 +202,12 @@ export function PersonaSelector({
                 </div>
                 {currentPersonaSlug === persona.slug && (
                   <svg
+                    aria-hidden="true"
                     className="w-4 h-4 text-[var(--color-accent)]"
                     fill="currentColor"
                     viewBox="0 0 20 20"
                   >
+                    <title>已选中</title>
                     <path
                       fillRule="evenodd"
                       d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
@@ -222,6 +233,7 @@ export function PersonaBadge({ persona, onClick }: { persona: AIPersona; onClick
 
   return (
     <button
+      type="button"
       onClick={onClick}
       className={`
         inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-xs font-medium

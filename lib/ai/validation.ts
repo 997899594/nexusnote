@@ -17,6 +17,14 @@ export const ChatRequestSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
+export const InterviewRequestSchema = z.object({
+  message: z.string().trim().min(1),
+  threadId: z.string().trim().min(1).optional(),
+  courseId: z.string().uuid().nullable().optional(),
+  idempotencyKey: z.string().trim().min(1).optional(),
+});
+
+export type InterviewRequest = z.infer<typeof InterviewRequestSchema>;
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 export type Intent = ChatRequest["intent"];
 

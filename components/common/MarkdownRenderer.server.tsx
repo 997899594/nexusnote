@@ -28,6 +28,7 @@ export async function MarkdownRenderer({ content, className = "" }: MarkdownRend
     <div
       className={className}
       suppressHydrationWarning
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: server-rendered markdown HTML is intentionally injected here.
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

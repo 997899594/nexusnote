@@ -61,25 +61,31 @@ export function UserAvatar({ className = "", size = "md" }: UserAvatarProps) {
   // User has image - show image
   if (user?.image) {
     return (
-      <Image
-        src={user.image}
-        alt={user.name || user.email}
-        width={sizeMap[size]}
-        height={sizeMap[size]}
+      <button
+        type="button"
         onClick={handleClick}
-        className={`${sizeClasses[size]} rounded-full object-cover cursor-pointer hover:opacity-80 transition-opacity ${className}`}
-        unoptimized
-      />
+        className={`${sizeClasses[size]} rounded-full cursor-pointer hover:opacity-80 transition-opacity ${className}`}
+      >
+        <Image
+          src={user.image}
+          alt={user.name || user.email}
+          width={sizeMap[size]}
+          height={sizeMap[size]}
+          className="h-full w-full rounded-full object-cover"
+          unoptimized
+        />
+      </button>
     );
   }
 
   // Fallback - show initials with accent color background
   return (
-    <div
+    <button
+      type="button"
       onClick={handleClick}
       className={`${sizeClasses[size]} rounded-full bg-[var(--color-accent)] text-[var(--color-accent-fg)] flex items-center justify-center font-medium cursor-pointer hover:opacity-80 transition-opacity ${className}`}
     >
       {getInitials()}
-    </div>
+    </button>
   );
 }

@@ -15,6 +15,7 @@ export function SkillGraphSkeleton() {
       <div className="h-[350px] bg-zinc-50 flex items-center justify-center">
         <div className="animate-pulse text-zinc-300">
           <svg className="w-12 h-12" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <title>技能图谱加载中</title>
             <path
               strokeLinecap="round"
               strokeLinejoin="round"

@@ -48,11 +48,7 @@ export function ZenModeToggle() {
   }, [isZenMode, setZenMode, toggleZenMode]);
 
   return (
-    <div
-      className="fixed bottom-6 right-6 z-50"
-      onMouseEnter={() => setShowTooltip(true)}
-      onMouseLeave={() => setShowTooltip(false)}
-    >
+    <div className="fixed bottom-6 right-6 z-50">
       {/* Tooltip */}
       <AnimatePresence>
         {showTooltip && (
@@ -74,6 +70,8 @@ export function ZenModeToggle() {
       <motion.button
         type="button"
         onClick={toggleZenMode}
+        onMouseEnter={() => setShowTooltip(true)}
+        onMouseLeave={() => setShowTooltip(false)}
         className={cn(
           "w-12 h-12 rounded-full flex items-center justify-center",
           "bg-[var(--color-accent)] text-white",

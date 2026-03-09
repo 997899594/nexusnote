@@ -21,9 +21,24 @@ import {
   type OnNodesChange,
   ReactFlow,
 } from "@xyflow/react";
-import { useEffect, useMemo, useState } from "react";
-import "@xyflow/react/dist/style.css";
-import * as LucideIcons from "lucide-react";
+import {
+  Brain,
+  Code,
+  Cpu,
+  Database,
+  FileText,
+  GitBranch,
+  Globe,
+  Lightbulb,
+  type LucideIcon,
+  Network,
+  Palette,
+  PenTool,
+  RefreshCw,
+  Server,
+  Wand2,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 
 // ============================================
@@ -59,6 +74,26 @@ interface SkillGraphResponse {
   edges: Array<Edge<{ [key: string]: unknown }>>;
 }
 
+const iconMap: Record<string, LucideIcon> = {
+  Brain,
+  Code,
+  Cpu,
+  Database,
+  FileText,
+  GitBranch,
+  Globe,
+  Lightbulb,
+  Network,
+  Palette,
+  PenTool,
+  Server,
+};
+
+function getSkillIcon(iconName: string | null): LucideIcon {
+  if (!iconName) return Lightbulb;
+  return iconMap[iconName] ?? Lightbulb;
+}
+
 // ============================================
 // Custom Node Components
 // ============================================
@@ -69,14 +104,7 @@ interface MasteryNodeProps {
 }
 
 function MasteryNode({ data, selected }: MasteryNodeProps) {
-  const IconComponent = useMemo(() => {
-    if (data.icon && data.icon in LucideIcons) {
-      return LucideIcons[data.icon as keyof typeof LucideIcons] as React.ComponentType<{
-        className?: string;
-      }>;
-    }
-    return LucideIcons.Lightbulb;
-  }, [data.icon]);
+  const IconComponent = useMemo(() => getSkillIcon(data.icon), [data.icon]);
 
   const getColors = () => {
     switch (data.category) {
@@ -164,14 +192,7 @@ interface SuggestedNodeProps {
 }
 
 function SuggestedNode({ data, selected }: SuggestedNodeProps) {
-  const IconComponent = useMemo(() => {
-    if (data.icon && data.icon in LucideIcons) {
-      return LucideIcons[data.icon as keyof typeof LucideIcons] as React.ComponentType<{
-        className?: string;
-      }>;
-    }
-    return LucideIcons.Lightbulb;
-  }, [data.icon]);
+  const IconComponent = useMemo(() => getSkillIcon(data.icon), [data.icon]);
 
   return (
     <div
@@ -220,7 +241,7 @@ export function SkillGraph({ userId: _userId, className, onDiscover }: SkillGrap
     setEdges((eds) => applyEdgeChanges(changes, eds));
   };
 
-  const fetchGraphData = async () => {
+  const fetchGraphData = useCallback(async () => {
     setLoading(true);
     setError(null);
 
@@ -239,7 +260,7 @@ export function SkillGraph({ userId: _userId, className, onDiscover }: SkillGrap
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   const handleDiscover = async () => {
     try {
@@ -261,7 +282,6 @@ export function SkillGraph({ userId: _userId, className, onDiscover }: SkillGrap
 
   useEffect(() => {
     fetchGraphData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchGraphData]);
 
   const stats = useMemo(() => {
@@ -306,13 +326,14 @@ export function SkillGraph({ userId: _userId, className, onDiscover }: SkillGrap
           <h3 className="text-lg font-semibold text-zinc-800">技能图谱</h3>
         </div>
         <div className="flex flex-col items-center justify-center h-[300px] text-zinc-400">
-          <LucideIcons.Network className="w-12 h-12 mb-3 opacity-50" />
+          <Network className="w-12 h-12 mb-3 opacity-50" />
           <p className="mb-4">{error || "还没有技能数据"}</p>
           <button
+            type="button"
             onClick={handleDiscover}
             className="px-4 py-2 bg-[var(--color-accent)] text-white rounded-lg hover:bg-[var(--color-accent-hover)] transition-colors flex items-center gap-2"
           >
-            <LucideIcons.Wand2 className="w-4 h-4" />
+            <Wand2 className="w-4 h-4" />
             发现我的技能
           </button>
         </div>
@@ -336,10 +357,11 @@ export function SkillGraph({ userId: _userId, className, onDiscover }: SkillGrap
             )}
           </div>
           <button
+            type="button"
             onClick={handleDiscover}
             className="px-3 py-1.5 text-sm bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg transition-colors flex items-center gap-1.5"
           >
-            <LucideIcons.RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className="w-3.5 h-3.5" />
             重新发现
           </button>
         </div>

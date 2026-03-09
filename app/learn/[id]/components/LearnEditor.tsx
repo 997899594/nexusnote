@@ -10,7 +10,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { FileText, Loader2, Sparkles } from "lucide-react";
+import { FileText, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Editor } from "@/components/editor";
 import { cn } from "@/lib/utils";
@@ -111,10 +111,10 @@ export function LearnEditor({ chapterDocs }: LearnEditorProps) {
     }, 150);
 
     return () => clearTimeout(timer);
-  }, [currentChapterDoc, currentChapterIndex]);
+  }, [currentChapterDoc]);
 
   // Handle content change - TODO: implement auto-save
-  const handleContentChange = useCallback((html: string) => {
+  const handleContentChange = useCallback((_html: string) => {
     // TODO: Implement auto-save functionality
     console.log("Content changed, auto-save pending implementation");
   }, []);

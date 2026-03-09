@@ -5,10 +5,12 @@ import {
   index,
   integer,
   jsonb,
+  pgEnum,
   pgTable,
   real,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { env } from "@/config/env";
@@ -382,6 +384,162 @@ export const courseSessions = pgTable(
 );
 
 // ============================================
+// Graph-first current-state course runtime
+// ============================================
+
+export const generationStageEnum = pgEnum("generation_stage", [
+  "intake",
+  "plan",
+  "author",
+  "improve",
+]);
+
+export const chapterJobStatusEnum = pgEnum("chapter_job_status", [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+]);
+
+export const auditResultEnum = pgEnum("audit_result", ["success", "fail"]);
+
+export const coursePlansCurrent = pgTable(
+  "course_plans_current",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => courseSessions.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    description: text("description"),
+    difficulty: text("difficulty").notNull(),
+    estimatedMinutes: integer("estimated_minutes").notNull(),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => ({
+    sessionUniqueIdx: uniqueIndex("course_plans_current_session_unique_idx").on(table.sessionId),
+  }),
+);
+
+export const coursePlanChaptersCurrent = pgTable(
+  "course_plan_chapters_current",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => courseSessions.id, { onDelete: "cascade" }),
+    chapterOrder: integer("chapter_order").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    topics: jsonb("topics").$type<string[]>().notNull().default([]),
+    estimatedMinutes: integer("estimated_minutes"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => ({
+    sessionOrderUniqueIdx: uniqueIndex("course_plan_chapters_current_session_order_unique_idx").on(
+      table.sessionId,
+      table.chapterOrder,
+    ),
+  }),
+);
+
+export const chapterLessonsCurrent = pgTable(
+  "chapter_lessons_current",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => courseSessions.id, { onDelete: "cascade" }),
+    chapterOrder: integer("chapter_order").notNull(),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    metadata: jsonb("metadata"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => ({
+    sessionOrderUniqueIdx: uniqueIndex("chapter_lessons_current_session_order_unique_idx").on(
+      table.sessionId,
+      table.chapterOrder,
+    ),
+  }),
+);
+
+export const chapterGenerationJobs = pgTable(
+  "chapter_generation_jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => courseSessions.id, { onDelete: "cascade" }),
+    chapterOrder: integer("chapter_order").notNull(),
+    status: chapterJobStatusEnum("status").notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    startedAt: timestamp("started_at"),
+    finishedAt: timestamp("finished_at"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => ({
+    sessionOrderUniqueIdx: uniqueIndex("chapter_generation_jobs_session_order_unique_idx").on(
+      table.sessionId,
+      table.chapterOrder,
+    ),
+  }),
+);
+
+export const generationAuditLogs = pgTable(
+  "generation_audit_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => courseSessions.id, { onDelete: "cascade" }),
+    stage: generationStageEnum("stage").notNull(),
+    triggerReason: text("trigger_reason").notNull(),
+    result: auditResultEnum("result").notNull(),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    startedAt: timestamp("started_at").notNull().defaultNow(),
+    finishedAt: timestamp("finished_at"),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (table) => ({
+    sessionStageIdx: index("generation_audit_logs_session_stage_idx").on(
+      table.sessionId,
+      table.stage,
+    ),
+  }),
+);
+
+export const idempotencyKeys = pgTable(
+  "idempotency_keys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    key: text("key").notNull(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => courseSessions.id, { onDelete: "cascade" }),
+    stage: generationStageEnum("stage").notNull(),
+    target: text("target").notNull(),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (table) => ({
+    keyUniqueIdx: uniqueIndex("idempotency_keys_key_unique_idx").on(table.key),
+    scopeUniqueIdx: uniqueIndex("idempotency_keys_scope_unique_idx").on(
+      table.sessionId,
+      table.stage,
+      table.target,
+    ),
+  }),
+);
+
+// ============================================
 // 技能图系统
 // ============================================
 
@@ -527,6 +685,18 @@ export type UserPersonaPreference = typeof userPersonaPreferences.$inferSelect;
 export type NewUserPersonaPreference = typeof userPersonaPreferences.$inferInsert;
 export type CourseSession = typeof courseSessions.$inferSelect;
 export type NewCourseSession = typeof courseSessions.$inferInsert;
+export type CoursePlanCurrent = typeof coursePlansCurrent.$inferSelect;
+export type NewCoursePlanCurrent = typeof coursePlansCurrent.$inferInsert;
+export type CoursePlanChapterCurrent = typeof coursePlanChaptersCurrent.$inferSelect;
+export type NewCoursePlanChapterCurrent = typeof coursePlanChaptersCurrent.$inferInsert;
+export type ChapterLessonCurrent = typeof chapterLessonsCurrent.$inferSelect;
+export type NewChapterLessonCurrent = typeof chapterLessonsCurrent.$inferInsert;
+export type ChapterGenerationJob = typeof chapterGenerationJobs.$inferSelect;
+export type NewChapterGenerationJob = typeof chapterGenerationJobs.$inferInsert;
+export type GenerationAuditLog = typeof generationAuditLogs.$inferSelect;
+export type NewGenerationAuditLog = typeof generationAuditLogs.$inferInsert;
+export type IdempotencyKey = typeof idempotencyKeys.$inferSelect;
+export type NewIdempotencyKey = typeof idempotencyKeys.$inferInsert;
 export type Skill = typeof skills.$inferSelect;
 export type NewSkill = typeof skills.$inferInsert;
 export type SkillRelationship = typeof skillRelationships.$inferSelect;

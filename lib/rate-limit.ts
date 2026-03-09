@@ -100,8 +100,6 @@ export function checkRateLimitOrThrow(
   errorMessage = "请求过于频繁，请稍后再试",
 ): void {
   if (!rateLimiter.check(key, limit, windowMs)) {
-    const resetIn = rateLimiter.resetIn(key);
-    const retryAfter = resetIn ? Math.ceil(resetIn / 1000) : 60;
     const error = new Error(errorMessage) as Error & { statusCode: number; code: string };
     error.statusCode = 429;
     error.code = "RATE_LIMITED";

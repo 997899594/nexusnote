@@ -93,16 +93,15 @@ export async function POST(request: NextRequest) {
       throw new APIError("SKILLS 意图需要登录", 401, "UNAUTHORIZED");
     }
 
-    // 允许的 intent 列表
+    // 验证 intent
     const ALLOWED_INTENTS = ["CHAT", "COURSE", "SKILLS"] as const;
     type AllowedIntent = (typeof ALLOWED_INTENTS)[number];
 
-    // 验证并规范化 intent
-    let intent: AllowedIntent = "CHAT";
-    if (clientIntent && ALLOWED_INTENTS.includes(clientIntent as AllowedIntent)) {
-      intent = clientIntent as AllowedIntent;
+    if (clientIntent && !ALLOWED_INTENTS.includes(clientIntent as AllowedIntent)) {
+      throw new APIError("不支持的 intent", 400, "INVALID_INTENT");
     }
-    // EDITOR/SEARCH 等旧 intent 映射到 CHAT
+
+    const intent: AllowedIntent = (clientIntent as AllowedIntent | undefined) ?? "CHAT";
 
     const uiMessages = messages as UIMessage[];
 

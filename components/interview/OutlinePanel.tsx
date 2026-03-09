@@ -155,9 +155,9 @@ export function OutlinePanel({ outline, isLoading, courseId }: OutlinePanelProps
                         )}
                         {chapter.topics && chapter.topics.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
-                            {chapter.topics.map((topic, topicIndex) => (
+                            {chapter.topics.map((topic) => (
                               <span
-                                key={`${topic}-${topicIndex}`}
+                                key={`${chapter.title}-${topic}`}
                                 className="inline-flex items-center rounded-full px-2 py-0.5 text-xs bg-zinc-200 text-zinc-600"
                               >
                                 {topic}

@@ -1,31 +1,24 @@
 /**
- * useInterview - 简化版访谈 Hook
+ * useInterview - LangGraph 版本访谈 Hook
  *
  * 2026 架构：
- * - 调用 /api/interview
+ * - 使用 LangGraph StateGraph
  * - 监听 updateProfile 和 confirmOutline 工具结果
- * - 工具返回数据直接更新 store，不额外请求接口
+ * - 工具返回数据直接更新 store
  */
 
-import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport, type ToolUIPart, type UIMessage } from "ai";
+import type { UIMessage } from "ai";
 import { nanoid } from "nanoid";
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/Toast";
 import { parseApiError } from "@/lib/api/client";
-import {
-  type InterviewProfileState,
-  type LearningLevel,
-  type OutlineData,
-  useInterviewStore,
-} from "@/stores/interview";
+import { type LearningLevel, type OutlineData, useInterviewStore } from "@/stores/interview";
+import { parseSseLine, type StreamEnvelopeEvent } from "./streamEnvelope";
 
-// Type guard for tool parts
-function isToolPart(part: { type: string }): part is ToolUIPart {
-  return part.type.startsWith("tool-");
-}
+// ============================================
+// Types
+// ============================================
 
-// Tool output types - match lib/ai/tools/interview/index.ts
 interface UpdateProfileOutput {
   success: boolean;
   profile?: {
@@ -42,6 +35,12 @@ interface ConfirmOutlineOutput {
   error?: string;
 }
 
+interface LangGraphMessage {
+  id: string;
+  role: "user" | "assistant" | "tool";
+  content: string;
+}
+
 interface UseInterviewOptions {
   initialMessage?: string;
 }
@@ -52,54 +51,208 @@ interface UseInterviewReturn {
   status: string;
   isLoading: boolean;
   sessionId: string;
-  addToolOutput: (params: { tool: string; toolCallId: string; output: unknown }) => Promise<void>;
 }
+
+// ============================================
+// Helper Functions
+// ============================================
+
+/**
+ * Convert internal message to UIMessage format
+ */
+function toUIMessage(msg: LangGraphMessage): UIMessage {
+  return {
+    id: msg.id,
+    role: msg.role as "user" | "assistant",
+    parts: [
+      {
+        type: "text" as const,
+        text: msg.content,
+      },
+    ],
+    content: msg.content,
+    createdAt: new Date(),
+  } as UIMessage;
+}
+
+// ============================================
+// Hook Implementation
+// ============================================
 
 export function useInterview(options?: UseInterviewOptions): UseInterviewReturn {
   const { addToast } = useToast();
   const [sessionId] = useState(() => nanoid());
 
-  // Get store setters
+  // 内部消息状态（LangGraph 格式）
+  const [internalMessages, setInternalMessages] = useState<LangGraphMessage[]>([]);
+  const [status, setStatus] = useState<"idle" | "submitted" | "streaming" | "error">("idle");
+
+  // Store
   const setProfile = useInterviewStore((s) => s.setProfile);
   const setOutline = useInterviewStore((s) => s.setOutline);
   const setCourseId = useInterviewStore((s) => s.setCourseId);
   const setIsOutlineLoading = useInterviewStore((s) => s.setIsOutlineLoading);
   const setInterviewCompleted = useInterviewStore((s) => s.setInterviewCompleted);
 
-  // 用 ref 确保获取最新值
+  // Refs
   const courseIdRef = useRef<string | null>(null);
   const courseId = useInterviewStore((s) => s.courseId);
+
   useEffect(() => {
     courseIdRef.current = courseId;
   }, [courseId]);
 
-  const chat = useChat({
-    id: sessionId,
-    transport: new DefaultChatTransport({
-      api: "/api/interview",
-      body: () => ({ sessionId, courseId: courseIdRef.current ?? undefined }),
-      fetch: async (input, init) => {
-        const response = await fetch(input, init);
-        const newCourseId = response.headers.get("X-Course-Id");
-        if (newCourseId) {
-          setCourseId(newCourseId);
+  // 转换为 UIMessage 格式（兼容前端）
+  const messages: UIMessage[] = internalMessages.filter((m) => m.role !== "tool").map(toUIMessage);
+
+  // 发送消息
+  const sendMessage = async (params: { text: string }) => {
+    const content = params.text;
+    setStatus("submitted");
+
+    // 添加用户消息
+    const userMessage: LangGraphMessage = {
+      id: nanoid(),
+      role: "user",
+      content,
+    };
+    setInternalMessages((prev) => [...prev, userMessage]);
+
+    try {
+      const response = await fetch("/api/interview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: content,
+          threadId: sessionId,
+          courseId: courseIdRef.current,
+        }),
+      });
+
+      // 获取 courseId
+      const newCourseId = response.headers.get("X-Course-Id");
+      if (newCourseId) {
+        setCourseId(newCourseId);
+      }
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      setStatus("streaming");
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        throw new Error("No response body");
+      }
+
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let currentAIMessage: LangGraphMessage | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (!line.trim() || !line.startsWith("data: ")) continue;
+
+          try {
+            const event = parseSseLine(line) as StreamEnvelopeEvent | null;
+            if (!event) continue;
+
+            switch (event.type) {
+              case "message": {
+                const msg = event.data as { role: string; content: string };
+
+                if (msg.role === "assistant") {
+                  if (!currentAIMessage) {
+                    currentAIMessage = {
+                      id: nanoid(),
+                      role: "assistant",
+                      content: msg.content,
+                    };
+                    setInternalMessages((prev) => [...prev, currentAIMessage!]);
+                  } else {
+                    // 流式追加内容
+                    const contentToAdd = msg.content;
+                    setInternalMessages((prev) =>
+                      prev.map((m) =>
+                        m.id === currentAIMessage!.id
+                          ? { ...m, content: m.content + contentToAdd }
+                          : m,
+                      ),
+                    );
+                    currentAIMessage.content += contentToAdd;
+                  }
+                }
+                break;
+              }
+
+              case "tool_result": {
+                const result = event.data as {
+                  toolName: string;
+                  result: UpdateProfileOutput | ConfirmOutlineOutput;
+                };
+
+                if (result.toolName === "updateProfile") {
+                  const profileResult = result.result as UpdateProfileOutput;
+                  if (profileResult.success && profileResult.profile) {
+                    setProfile({
+                      goal: profileResult.profile.goal,
+                      background: profileResult.profile.background,
+                      outcome: profileResult.profile.outcome,
+                    });
+                  }
+                } else if (result.toolName === "confirmOutline") {
+                  const outlineResult = result.result as ConfirmOutlineOutput;
+                  if (outlineResult.success && outlineResult.outline) {
+                    setOutline(outlineResult.outline);
+                    setInterviewCompleted(true);
+                    setIsOutlineLoading(false);
+                  }
+                }
+                break;
+              }
+
+              case "done": {
+                setStatus("idle");
+                currentAIMessage = null;
+                break;
+              }
+
+              case "error": {
+                const error = event.data as { message: string };
+                addToast(error.message || "发生错误", "error");
+                setStatus("error");
+                break;
+              }
+            }
+          } catch (e) {
+            console.error("[Interview] Parse error:", e);
+          }
         }
-        return response;
-      },
-    }),
-    onError: (error) => {
-      console.error("[Interview] API Error:", error);
+      }
+
+      setStatus("idle");
+    } catch (error) {
+      console.error("[Interview] Error:", error);
       parseApiError(error).then(({ message }) => {
         addToast(message, "error");
       });
-    },
-  });
+      setStatus("error");
+    }
+  };
 
-  const { sendMessage, status, addToolOutput, messages } = chat;
-
-  // 自动发送初始消息（使用 ref 避免重复发送）
+  // 自动发送初始消息
   const sentInitialRef = useRef(false);
   const initialMessageRef = useRef(options?.initialMessage);
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
 
   useEffect(() => {
     initialMessageRef.current = options?.initialMessage;
@@ -109,65 +262,19 @@ export function useInterview(options?: UseInterviewOptions): UseInterviewReturn 
     const msg = initialMessageRef.current;
     if (msg && !sentInitialRef.current) {
       sentInitialRef.current = true;
-      // 延迟一帧确保 chat 已初始化
       requestAnimationFrame(() => {
-        sendMessage({ text: msg });
+        sendMessageRef.current({ text: msg });
       });
     }
-  }, [sendMessage]);
+  }, []);
 
-  // 监听工具调用结果
-  useEffect(() => {
-    // 遍历所有消息，找到最近的工具调用
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const msg = messages[i];
-      if (msg.role !== "assistant") continue;
-
-      const toolParts = msg.parts?.filter(isToolPart);
-
-      if (!toolParts || toolParts.length === 0) continue;
-
-      // 检查 confirmOutline
-      const confirmPart = toolParts.find(
-        (p) => p.type === "tool-confirmOutline" && p.state === "output-available",
-      );
-      if (confirmPart) {
-        const output = confirmPart.output as ConfirmOutlineOutput | undefined;
-        if (output?.success && output.outline) {
-          setOutline(output.outline);
-          setInterviewCompleted(true);
-          setIsOutlineLoading(false);
-          return;
-        }
-      }
-
-      // 检查 updateProfile
-      const updatePart = toolParts.find(
-        (p) => p.type === "tool-updateProfile" && p.state === "output-available",
-      );
-      if (updatePart) {
-        const output = updatePart.output as UpdateProfileOutput | undefined;
-        if (output?.success && output.profile) {
-          setProfile({
-            goal: output.profile.goal,
-            background: output.profile.background,
-            outcome: output.profile.outcome,
-          });
-          return;
-        }
-      }
-    }
-  }, [messages, setProfile, setOutline, setInterviewCompleted, setIsOutlineLoading]);
-
-  // AI SDK v6: isLoading is derived from status
   const isLoading = status === "submitted" || status === "streaming";
 
   return {
-    messages: chat.messages as UIMessage[],
-    sendMessage: chat.sendMessage,
+    messages,
+    sendMessage,
     status,
     isLoading,
     sessionId,
-    addToolOutput,
   };
 }

@@ -9,7 +9,6 @@ import { ToolResultRenderer } from "./tool-result/ToolResultRenderer";
 interface ChatMessageProps {
   message: UIMessage;
   onSendReply?: (text: string) => void;
-  addToolOutput?: (params: { tool: string; toolCallId: string; output: unknown }) => Promise<void>;
   isStreaming?: boolean;
 }
 
@@ -32,12 +31,7 @@ function getToolParts(message: UIMessage): ToolUIPart[] {
   return message.parts.filter(isToolPart) as ToolUIPart[];
 }
 
-export function ChatMessage({
-  message,
-  onSendReply,
-  addToolOutput,
-  isStreaming,
-}: ChatMessageProps) {
+export function ChatMessage({ message, onSendReply, isStreaming }: ChatMessageProps) {
   const isUser = message.role === "user";
   const content = getTextContent(message);
   const toolParts = getToolParts(message);
@@ -67,7 +61,6 @@ export function ChatMessage({
                 key={toolPart.toolCallId}
                 toolPart={toolPart}
                 onSendReply={onSendReply}
-                addToolOutput={addToolOutput}
                 isStreaming={isStreaming}
               />
             ))}
