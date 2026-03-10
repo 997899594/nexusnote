@@ -99,7 +99,7 @@ export async function POST(request: NextRequest) {
 
     const orchestrator = createInterviewOrchestrator({
       traditional: createTraditionalStrategy(ctx),
-      intelligent: createIntelligentStrategy(),
+      intelligent: createIntelligentStrategy(ctx),
     });
 
     const selectedMode: InterviewMode = mode ?? "traditional";
