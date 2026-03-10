@@ -214,16 +214,30 @@ function validateRequest(body: unknown): {
     throw new APIError("无效的请求体", 400, "INVALID_BODY");
   }
 
-  // 从 AI SDK messages 数组中提取最后一条用户消息
-  const messages = parsed.data.messages as Array<{ role: string; content: string }>;
+  // AI SDK v6 标准格式: { role, parts: [{ type: 'text', text: string }] }
+  const messages = parsed.data.messages as Array<{
+    role: string;
+    parts: Array<{ type: string; text?: string }>;
+  }>;
+
   const lastUserMessage = messages.findLast((m) => m.role === "user");
 
-  if (!lastUserMessage?.content) {
+  if (!lastUserMessage?.parts) {
     throw new APIError("未找到用户消息", 400, "NO_USER_MESSAGE");
   }
 
+  // 从 parts 中提取所有 text 类型的内容
+  const messageText = lastUserMessage.parts
+    .filter((part) => part.type === "text" && part.text)
+    .map((part) => part.text)
+    .join(" ");
+
+  if (!messageText.trim()) {
+    throw new APIError("消息内容为空", 400, "EMPTY_MESSAGE");
+  }
+
   return {
-    message: lastUserMessage.content.trim(),
+    message: messageText.trim(),
     threadId: parsed.data.threadId ?? parsed.data.id ?? crypto.randomUUID(),
     courseId: parsed.data.courseId ?? null,
     idempotencyKey: parsed.data.idempotencyKey,
