@@ -19,9 +19,11 @@ export const ChatRequestSchema = z.object({
 
 export const InterviewModeSchema = z.enum(["traditional", "intelligent"]);
 
+// AI SDK 标准格式（useChat 发送的格式）
 export const InterviewRequestSchema = z.object({
-  message: z.string().trim().min(1),
-  threadId: z.string().trim().min(1).optional(),
+  messages: z.array(z.unknown()).min(1), // AI SDK 标准字段
+  id: z.string().optional(), // AI SDK session ID
+  threadId: z.string().trim().min(1).optional(), // 自定义字段
   courseId: z.string().uuid().nullable().optional(),
   idempotencyKey: z.string().trim().min(1).optional(),
   mode: InterviewModeSchema.optional(),

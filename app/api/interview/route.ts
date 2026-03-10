@@ -210,12 +210,21 @@ function validateRequest(body: unknown): {
   const parsed = InterviewRequestSchema.safeParse(body);
 
   if (!parsed.success) {
+    console.error("[Interview] Validation error:", parsed.error);
     throw new APIError("无效的请求体", 400, "INVALID_BODY");
   }
 
+  // 从 AI SDK messages 数组中提取最后一条用户消息
+  const messages = parsed.data.messages as Array<{ role: string; content: string }>;
+  const lastUserMessage = messages.findLast((m) => m.role === "user");
+
+  if (!lastUserMessage?.content) {
+    throw new APIError("未找到用户消息", 400, "NO_USER_MESSAGE");
+  }
+
   return {
-    message: parsed.data.message.trim(),
-    threadId: parsed.data.threadId ?? crypto.randomUUID(),
+    message: lastUserMessage.content.trim(),
+    threadId: parsed.data.threadId ?? parsed.data.id ?? crypto.randomUUID(),
     courseId: parsed.data.courseId ?? null,
     idempotencyKey: parsed.data.idempotencyKey,
     mode: parsed.data.mode ?? "traditional",

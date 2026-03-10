@@ -2,14 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { InterviewRequestSchema } from "@/lib/ai/validation";
 
 describe("InterviewRequestSchema", () => {
-  test("accepts message and threadId", () => {
-    const parsed = InterviewRequestSchema.parse({ message: "hi", threadId: "t-1" });
-    expect(parsed.message).toBe("hi");
+  test("accepts messages array and threadId", () => {
+    const parsed = InterviewRequestSchema.parse({
+      messages: [{ role: "user", content: "hi" }],
+      threadId: "t-1",
+    });
+    expect(parsed.messages).toHaveLength(1);
   });
 
   test("accepts null courseId", () => {
     const parsed = InterviewRequestSchema.parse({
-      message: "hello",
+      messages: [{ role: "user", content: "hello" }],
       threadId: "t-1",
       courseId: null,
     });
@@ -18,7 +21,7 @@ describe("InterviewRequestSchema", () => {
 
   test("accepts intelligent mode request", () => {
     const parsed = InterviewRequestSchema.parse({
-      message: "我想学 LangGraph",
+      messages: [{ role: "user", content: "我想学 LangGraph" }],
       threadId: "t-1",
       mode: "intelligent",
     });
@@ -28,7 +31,7 @@ describe("InterviewRequestSchema", () => {
 
   test("accepts mode switch request", () => {
     const parsed = InterviewRequestSchema.parse({
-      message: "继续",
+      messages: [{ role: "user", content: "继续" }],
       mode: "traditional",
       modeSwitchRequested: "intelligent",
     });
@@ -38,29 +41,38 @@ describe("InterviewRequestSchema", () => {
 
   test("rejects invalid mode", () => {
     const parsed = InterviewRequestSchema.safeParse({
-      message: "x",
+      messages: [{ role: "user", content: "x" }],
       mode: "invalid",
     });
 
     expect(parsed.success).toBe(false);
   });
 
-  test("rejects blank message", () => {
-    const parsed = InterviewRequestSchema.safeParse({ message: "   ", threadId: "t-1" });
+  test("rejects empty messages array", () => {
+    const parsed = InterviewRequestSchema.safeParse({ messages: [], threadId: "t-1" });
     expect(parsed.success).toBe(false);
   });
 
-  test("rejects legacy payload field", () => {
-    const parsed = InterviewRequestSchema.safeParse({ input: "hello", threadId: "t-1" });
+  test("rejects missing messages field", () => {
+    const parsed = InterviewRequestSchema.safeParse({ threadId: "t-1" });
     expect(parsed.success).toBe(false);
   });
 
   test("rejects blank idempotencyKey", () => {
     const parsed = InterviewRequestSchema.safeParse({
-      message: "hi",
+      messages: [{ role: "user", content: "hi" }],
       threadId: "t-1",
       idempotencyKey: "   ",
     });
     expect(parsed.success).toBe(false);
+  });
+
+  test("accepts AI SDK standard format with id", () => {
+    const parsed = InterviewRequestSchema.parse({
+      messages: [{ role: "user", content: "hello" }],
+      id: "session-123",
+      mode: "traditional",
+    });
+    expect(parsed.id).toBe("session-123");
   });
 });
