@@ -138,7 +138,9 @@ export class InterviewTransportController {
   /**
    * Send a message, aborting any in-flight request
    */
-  async send(options: Omit<InterviewTransportOptions, "signal">): Promise<InterviewTransportResult> {
+  async send(
+    options: Omit<InterviewTransportOptions, "signal">,
+  ): Promise<InterviewTransportResult> {
     // Abort previous request if any
     if (this.activeRequest) {
       this.activeRequest.abort();

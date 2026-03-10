@@ -73,10 +73,7 @@ function isLearningLevel(value: unknown): value is LearningLevel {
 // Reducer
 // ============================================
 
-export function interviewEventReducer(
-  state: InterviewState,
-  event: StreamEvent,
-): InterviewState {
+export function interviewEventReducer(state: InterviewState, event: StreamEvent): InterviewState {
   switch (event.type) {
     case "mode.switch": {
       // Server confirmed mode switch - update effective mode
@@ -126,7 +123,10 @@ export function interviewEventReducer(
         nextProfile.background = payload.background;
         profileChanged = true;
       }
-      if ("outcome" in payload && (payload.outcome === null || typeof payload.outcome === "string")) {
+      if (
+        "outcome" in payload &&
+        (payload.outcome === null || typeof payload.outcome === "string")
+      ) {
         nextProfile.outcome = payload.outcome;
         profileChanged = true;
       }
@@ -187,10 +187,11 @@ export function interviewEventReducer(
     case "interrupt":
       return state;
 
-    default:
+    default: {
       // Exhaustiveness check
       const _exhaustive: never = event;
       return state;
+    }
   }
 }
 

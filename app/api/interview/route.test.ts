@@ -16,6 +16,35 @@ describe("InterviewRequestSchema", () => {
     expect(parsed.courseId ?? null).toBeNull();
   });
 
+  test("accepts intelligent mode request", () => {
+    const parsed = InterviewRequestSchema.parse({
+      message: "我想学 LangGraph",
+      threadId: "t-1",
+      mode: "intelligent",
+    });
+
+    expect(parsed.mode).toBe("intelligent");
+  });
+
+  test("accepts mode switch request", () => {
+    const parsed = InterviewRequestSchema.parse({
+      message: "继续",
+      mode: "traditional",
+      modeSwitchRequested: "intelligent",
+    });
+
+    expect(parsed.modeSwitchRequested).toBe("intelligent");
+  });
+
+  test("rejects invalid mode", () => {
+    const parsed = InterviewRequestSchema.safeParse({
+      message: "x",
+      mode: "invalid",
+    });
+
+    expect(parsed.success).toBe(false);
+  });
+
   test("rejects blank message", () => {
     const parsed = InterviewRequestSchema.safeParse({ message: "   ", threadId: "t-1" });
     expect(parsed.success).toBe(false);

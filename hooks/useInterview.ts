@@ -1,38 +1,38 @@
 /**
- * useInterview - LangGraph 版本访谈 Hook
+ * useInterview - Interview Hook with Transport + Reducer Architecture
  *
- * 2026 架构：
- * - 使用 LangGraph StateGraph
- * - 监听 updateProfile 和 confirmOutline 工具结果
- * - 工具返回数据直接更新 store
+ * 2026 Refactored Architecture:
+ * - Transport layer: handles SSE streaming, parsing, deduplication
+ * - Reducer layer: pure function state machine for domain state
+ * - Hook layer: React integration, message accumulation, UI state
+ *
+ * Clean separation of concerns:
+ * - Transport: network + parsing
+ * - Reducer: domain logic
+ * - Hook: React + UI
  */
 
 import type { UIMessage } from "ai";
 import { nanoid } from "nanoid";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { useToast } from "@/components/ui/Toast";
 import { parseApiError } from "@/lib/api/client";
-import { type LearningLevel, type OutlineData, useInterviewStore } from "@/stores/interview";
-import { parseSseLine, type StreamEnvelopeEvent } from "./streamEnvelope";
+import { useInterviewStore } from "@/stores/interview";
+import {
+  createInitialState,
+  type InterviewMode,
+  interviewEventReducer,
+  resolveModeSelection,
+} from "./interviewEventReducer";
+import { InterviewTransportController } from "./interviewTransport";
+
+// Re-export for external use
+export type { InterviewMode };
+export { resolveModeSelection };
 
 // ============================================
 // Types
 // ============================================
-
-interface TraditionalStatePatch {
-  mode: "traditional";
-  profile: {
-    goal?: string | null;
-    background?: string | null;
-    outcome?: string | null;
-  };
-}
-
-interface IntelligentStatePatch {
-  mode: "intelligent";
-  signalsPatch: Record<string, unknown>;
-  stopScore?: number;
-}
 
 interface LangGraphMessage {
   id: string;
@@ -40,61 +40,9 @@ interface LangGraphMessage {
   content: string;
 }
 
-function isLearningLevel(value: unknown): value is LearningLevel {
-  return (
-    value === "none" || value === "beginner" || value === "intermediate" || value === "advanced"
-  );
-}
-
 interface UseInterviewOptions {
   initialMessage?: string;
   initialMode?: InterviewMode;
-}
-
-export type InterviewMode = "traditional" | "intelligent";
-
-interface ModeSelectionInput {
-  currentMode: InterviewMode;
-  requestedMode: InterviewMode;
-  hasSubmittedTurn: boolean;
-}
-
-interface ModeSelectionResult {
-  currentMode: InterviewMode;
-  modeSwitchRequested?: InterviewMode;
-}
-
-interface BuildInterviewRequestPayloadInput {
-  message: string;
-  threadId: string;
-  courseId: string | null;
-  mode: InterviewMode;
-  modeSwitchRequested?: InterviewMode;
-}
-
-export function resolveModeSelection(input: ModeSelectionInput): ModeSelectionResult {
-  if (input.requestedMode === input.currentMode) {
-    return { currentMode: input.currentMode };
-  }
-
-  if (!input.hasSubmittedTurn) {
-    return { currentMode: input.requestedMode };
-  }
-
-  return {
-    currentMode: input.currentMode,
-    modeSwitchRequested: input.requestedMode,
-  };
-}
-
-export function buildInterviewRequestPayload(input: BuildInterviewRequestPayloadInput) {
-  return {
-    message: input.message,
-    threadId: input.threadId,
-    courseId: input.courseId,
-    mode: input.mode,
-    ...(input.modeSwitchRequested ? { modeSwitchRequested: input.modeSwitchRequested } : {}),
-  };
 }
 
 interface UseInterviewReturn {
@@ -138,51 +86,92 @@ export function useInterview(options?: UseInterviewOptions): UseInterviewReturn 
   const { addToast } = useToast();
   const [sessionId] = useState(() => nanoid());
 
-  // 内部消息状态（LangGraph 格式）
+  // Domain state (managed by reducer)
+  const [domainState, dispatch] = useReducer(
+    interviewEventReducer,
+    options?.initialMode ?? "traditional",
+    createInitialState,
+  );
+
+  // UI state (messages, not in reducer because they're accumulated differently)
   const [internalMessages, setInternalMessages] = useState<LangGraphMessage[]>([]);
-  const [status, setStatus] = useState<"idle" | "submitted" | "streaming" | "error">("idle");
-  const [mode, setModeState] = useState<InterviewMode>(options?.initialMode ?? "traditional");
-  const [pendingModeSwitch, setPendingModeSwitch] = useState<InterviewMode | undefined>(undefined);
   const [hasSubmittedTurn, setHasSubmittedTurn] = useState(false);
 
-  // Store
+  // Transport controller (singleton per hook instance)
+  const transportRef = useRef(new InterviewTransportController());
+
+  // Store sync
   const setProfile = useInterviewStore((s) => s.setProfile);
   const setOutline = useInterviewStore((s) => s.setOutline);
   const setCourseId = useInterviewStore((s) => s.setCourseId);
   const setIsOutlineLoading = useInterviewStore((s) => s.setIsOutlineLoading);
   const setInterviewCompleted = useInterviewStore((s) => s.setInterviewCompleted);
 
-  // Refs
-  const courseIdRef = useRef<string | null>(null);
-  const courseId = useInterviewStore((s) => s.courseId);
+  // Sync domain state to store
+  useEffect(() => {
+    if (domainState.courseId) {
+      setCourseId(domainState.courseId);
+    }
+  }, [domainState.courseId, setCourseId]);
 
   useEffect(() => {
-    courseIdRef.current = courseId;
-  }, [courseId]);
+    setProfile(domainState.profile);
+  }, [domainState.profile, setProfile]);
+
+  useEffect(() => {
+    if (domainState.outline) {
+      setOutline(domainState.outline);
+    }
+  }, [domainState.outline, setOutline]);
+
+  useEffect(() => {
+    setIsOutlineLoading(domainState.isOutlineLoading);
+  }, [domainState.isOutlineLoading, setIsOutlineLoading]);
+
+  useEffect(() => {
+    setInterviewCompleted(domainState.interviewCompleted);
+  }, [domainState.interviewCompleted, setInterviewCompleted]);
+
+  // Mode selection (UI action, not an event)
+  const [pendingModeSwitch, setPendingModeSwitch] = useState<InterviewMode | undefined>(undefined);
 
   const setMode = (requestedMode: InterviewMode) => {
     const resolved = resolveModeSelection({
-      currentMode: mode,
+      currentMode: domainState.effectiveMode,
       requestedMode,
       hasSubmittedTurn,
     });
-    setModeState(resolved.currentMode);
-    setPendingModeSwitch(resolved.modeSwitchRequested);
+
+    // If immediate switch (no turn submitted yet)
+    if (resolved.effectiveMode !== domainState.effectiveMode) {
+      dispatch({
+        type: "mode.switch",
+        data: {
+          requested: resolved.effectiveMode,
+          effectiveFromTurn: 0,
+        },
+      });
+      setPendingModeSwitch(undefined);
+    } else {
+      // Pending switch (will be confirmed by server)
+      setPendingModeSwitch(resolved.pendingModeSwitch);
+    }
   };
 
-  // 转换为 UIMessage 格式（兼容前端）
+  // Convert to UIMessage format
   const messages: UIMessage[] = internalMessages
     .filter((m): m is LangGraphMessage => m !== null && m.role !== "tool")
     .map(toUIMessage);
 
-  // 发送消息
+  // Send message
   const sendMessage = async (params: { text: string }) => {
     const content = params.text;
     const modeSwitchRequested = pendingModeSwitch;
-    setStatus("submitted");
+
+    // Mark as submitted
     setHasSubmittedTurn(true);
 
-    // 添加用户消息
+    // Add user message
     const userMessage: LangGraphMessage = {
       id: nanoid(),
       role: "user",
@@ -191,203 +180,75 @@ export function useInterview(options?: UseInterviewOptions): UseInterviewReturn 
     setInternalMessages((prev) => [...prev, userMessage]);
 
     try {
-      const response = await fetch("/api/interview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          buildInterviewRequestPayload({
-            message: content,
-            threadId: sessionId,
-            courseId: courseIdRef.current,
-            mode,
-            modeSwitchRequested,
-          }),
-        ),
+      // Use transport
+      const result = await transportRef.current.send({
+        message: content,
+        threadId: sessionId,
+        courseId: domainState.courseId,
+        mode: domainState.effectiveMode,
+        modeSwitchRequested,
       });
 
-      // 获取 courseId
-      const newCourseId = response.headers.get("X-Course-Id");
-      if (newCourseId) {
-        setCourseId(newCourseId);
+      // Update courseId if provided
+      if (result.courseId) {
+        setCourseId(result.courseId);
       }
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      setStatus("streaming");
-
-      const reader = response.body?.getReader();
-      if (!reader) {
-        throw new Error("No response body");
-      }
-
-      const decoder = new TextDecoder();
-      let buffer = "";
+      // Process events
       let currentAIMessage: LangGraphMessage | null = null;
-      const seenEventIds = new Set<string>();
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+      for await (const event of result.events) {
+        // Dispatch to reducer for domain state updates
+        dispatch(event);
 
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
+        // Handle message accumulation (UI concern, not domain)
+        if (event.type === "message") {
+          const msg = event.data;
 
-        for (const line of lines) {
-          if (!line.trim() || !line.startsWith("data: ")) continue;
-
-          try {
-            const event = parseSseLine(line, seenEventIds) as StreamEnvelopeEvent | null;
-            if (!event) continue;
-
-            switch (event.type) {
-              case "message": {
-                const msg = event.data as { role: string; content: string };
-
-                if (msg.role === "assistant") {
-                  if (!currentAIMessage) {
-                    currentAIMessage = {
-                      id: nanoid(),
-                      role: "assistant",
-                      content: msg.content,
-                    };
-                    setInternalMessages((prev) => [...prev, currentAIMessage!]);
-                  } else if (currentAIMessage) {
-                    // 流式追加内容（再次检查避免竞态条件）
-                    const contentToAdd = msg.content;
-                    const messageId = currentAIMessage.id;
-                    setInternalMessages((prev) =>
-                      prev.map((m) =>
-                        m.id === messageId ? { ...m, content: m.content + contentToAdd } : m,
-                      ),
-                    );
-                    currentAIMessage.content += contentToAdd;
-                  }
-                }
-                break;
-              }
-
-              case "state.patch": {
-                const patch = event.data as TraditionalStatePatch | IntelligentStatePatch;
-                if (patch.mode === "traditional") {
-                  const profilePatch = patch.profile;
-                  const nextProfile: {
-                    goal?: string | null;
-                    background?: LearningLevel;
-                    outcome?: string | null;
-                  } = {};
-
-                  if (profilePatch.goal === null || typeof profilePatch.goal === "string") {
-                    nextProfile.goal = profilePatch.goal;
-                  }
-                  if (isLearningLevel(profilePatch.background)) {
-                    nextProfile.background = profilePatch.background;
-                  }
-                  if (profilePatch.outcome === null || typeof profilePatch.outcome === "string") {
-                    nextProfile.outcome = profilePatch.outcome;
-                  }
-
-                  if (Object.keys(nextProfile).length > 0) {
-                    setProfile(nextProfile);
-                  }
-                }
-                break;
-              }
-
-              case "state_update": {
-                const payload = event.data as {
-                  goal?: string | null;
-                  background?: string | null;
-                  outcome?: string | null;
-                  outline?: OutlineData;
-                  interviewStatus?: string;
-                };
-
-                if (payload && typeof payload === "object") {
-                  const nextProfile: {
-                    goal?: string | null;
-                    background?: LearningLevel;
-                    outcome?: string | null;
-                  } = {};
-
-                  if (payload.goal === null || typeof payload.goal === "string") {
-                    nextProfile.goal = payload.goal;
-                  }
-                  if (isLearningLevel(payload.background)) {
-                    nextProfile.background = payload.background;
-                  }
-                  if (payload.outcome === null || typeof payload.outcome === "string") {
-                    nextProfile.outcome = payload.outcome;
-                  }
-
-                  if (Object.keys(nextProfile).length > 0) {
-                    setProfile(nextProfile);
-                  }
-
-                  if (payload.outline) {
-                    setOutline(payload.outline);
-                  }
-                  if (payload.interviewStatus === "completed") {
-                    setInterviewCompleted(true);
-                    setIsOutlineLoading(false);
-                  }
-                }
-                break;
-              }
-
-              case "outline.preview": {
-                const payload = event.data as { outline?: OutlineData };
-                if (payload?.outline) {
-                  setOutline(payload.outline);
-                }
-                break;
-              }
-
-              case "mode.switch": {
-                const switchData = event.data as {
-                  requested: InterviewMode;
-                  effectiveFromTurn: number;
-                };
-                setModeState(switchData.requested);
-                setPendingModeSwitch(undefined);
-                break;
-              }
-              case "done": {
-                setStatus("idle");
-                currentAIMessage = null;
-                break;
-              }
-
-              case "error": {
-                const error = event.data as { message: string };
-                addToast(error.message || "发生错误", "error");
-                setStatus("error");
-                break;
-              }
+          if (msg.role === "assistant") {
+            if (!currentAIMessage) {
+              currentAIMessage = {
+                id: nanoid(),
+                role: "assistant",
+                content: msg.content,
+              };
+              setInternalMessages((prev) => [...prev, currentAIMessage!]);
+            } else {
+              // Stream append
+              const contentToAdd = msg.content;
+              const messageId = currentAIMessage.id;
+              setInternalMessages((prev) =>
+                prev.map((m) =>
+                  m.id === messageId ? { ...m, content: m.content + contentToAdd } : m,
+                ),
+              );
+              currentAIMessage.content += contentToAdd;
             }
-          } catch (e) {
-            console.error("[Interview] Parse error:", e);
           }
         }
-      }
 
-      setStatus("idle");
-      if (modeSwitchRequested) {
-        setModeState(modeSwitchRequested);
+        // Clear pending mode switch when confirmed
+        if (event.type === "mode.switch") {
+          setPendingModeSwitch(undefined);
+        }
       }
-      setPendingModeSwitch(undefined);
     } catch (error) {
       console.error("[Interview] Error:", error);
+
+      // Dispatch error event
+      dispatch({
+        type: "error",
+        data: { message: "发生错误" },
+      });
+
+      // Show toast
       parseApiError(error).then(({ message }) => {
         addToast(message, "error");
       });
-      setStatus("error");
     }
   };
 
-  // 自动发送初始消息
+  // Auto-send initial message
   const sentInitialRef = useRef(false);
   const initialMessageRef = useRef(options?.initialMessage);
   const sendMessageRef = useRef(sendMessage);
@@ -407,15 +268,15 @@ export function useInterview(options?: UseInterviewOptions): UseInterviewReturn 
     }
   }, []);
 
-  const isLoading = status === "submitted" || status === "streaming";
+  const isLoading = domainState.status === "submitted" || domainState.status === "streaming";
 
   return {
     messages,
     sendMessage,
-    status,
+    status: domainState.status,
     isLoading,
     sessionId,
-    mode,
+    mode: domainState.effectiveMode,
     setMode,
     pendingModeSwitch,
   };

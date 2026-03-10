@@ -32,7 +32,7 @@ describe("createInterviewStream", () => {
       { type: "done", data: {} },
     ]);
 
-    global.fetch = mock(() => Promise.resolve(mockResponse));
+    global.fetch = mock(() => Promise.resolve(mockResponse)) as unknown as typeof fetch;
 
     const result = await createInterviewStream({
       message: "Hi",
@@ -61,7 +61,7 @@ describe("createInterviewStream", () => {
           statusText: "Internal Server Error",
         }),
       ),
-    );
+    ) as unknown as typeof fetch;
 
     await expect(
       createInterviewStream({
@@ -80,7 +80,7 @@ describe("createInterviewStream", () => {
           status: 200,
         }),
       ),
-    );
+    ) as unknown as typeof fetch;
 
     await expect(
       createInterviewStream({
@@ -95,10 +95,10 @@ describe("createInterviewStream", () => {
   test("includes modeSwitchRequested when provided", async () => {
     let capturedBody: string | null = null;
 
-    global.fetch = mock((url, options) => {
+    global.fetch = mock((_url, options) => {
       capturedBody = options?.body as string;
       return Promise.resolve(createMockSseResponse([{ type: "done", data: {} }]));
-    });
+    }) as unknown as typeof fetch;
 
     await createInterviewStream({
       message: "Hi",
@@ -129,7 +129,7 @@ describe("createInterviewStream", () => {
           headers: { "Content-Type": "text/event-stream" },
         }),
       ),
-    );
+    ) as unknown as typeof fetch;
 
     const resultPromise = createInterviewStream({
       message: "Hi",
@@ -162,7 +162,7 @@ describe("InterviewTransportController", () => {
     let secondAborted = false;
 
     // Mock fetch to track abort signals
-    global.fetch = mock((url, options) => {
+    global.fetch = mock((_url, options) => {
       const signal = options?.signal as AbortSignal;
 
       signal?.addEventListener("abort", () => {
@@ -185,10 +185,10 @@ describe("InterviewTransportController", () => {
           headers: { "Content-Type": "text/event-stream" },
         }),
       );
-    });
+    }) as unknown as typeof fetch;
 
     // Start first request
-    const first = controller.send({
+    const _first = controller.send({
       message: "First",
       threadId: "thread-1",
       courseId: null,
@@ -196,7 +196,7 @@ describe("InterviewTransportController", () => {
     });
 
     // Start second request (should abort first)
-    const second = controller.send({
+    const _second = controller.send({
       message: "Second",
       threadId: "thread-1",
       courseId: null,
@@ -215,7 +215,7 @@ describe("InterviewTransportController", () => {
 
     let aborted = false;
 
-    global.fetch = mock((url, options) => {
+    global.fetch = mock((_url, options) => {
       const signal = options?.signal as AbortSignal;
 
       signal?.addEventListener("abort", () => {
@@ -233,7 +233,7 @@ describe("InterviewTransportController", () => {
           headers: { "Content-Type": "text/event-stream" },
         }),
       );
-    });
+    }) as unknown as typeof fetch;
 
     // Start request
     controller.send({

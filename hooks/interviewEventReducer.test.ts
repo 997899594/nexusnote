@@ -6,9 +6,9 @@ import { describe, expect, test } from "bun:test";
 import type { StreamEvent } from "@/lib/ai/runtime/contracts";
 import {
   createInitialState,
+  type InterviewState,
   interviewEventReducer,
   resolveModeSelection,
-  type InterviewState,
 } from "./interviewEventReducer";
 
 describe("createInitialState", () => {
@@ -136,7 +136,7 @@ describe("interviewEventReducer", () => {
 
     const outline = {
       title: "React Course",
-      sections: [],
+      chapters: [],
     };
 
     const event: StreamEvent = {
@@ -166,7 +166,7 @@ describe("interviewEventReducer", () => {
 
     const outline = {
       title: "Vue Course",
-      sections: [],
+      chapters: [],
     };
 
     const event: StreamEvent = {
