@@ -17,11 +17,15 @@ export const ChatRequestSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
+export const InterviewModeSchema = z.enum(["traditional", "intelligent"]);
+
 export const InterviewRequestSchema = z.object({
   message: z.string().trim().min(1),
   threadId: z.string().trim().min(1).optional(),
   courseId: z.string().uuid().nullable().optional(),
   idempotencyKey: z.string().trim().min(1).optional(),
+  mode: InterviewModeSchema.optional(),
+  modeSwitchRequested: InterviewModeSchema.optional(),
 });
 
 export type InterviewRequest = z.infer<typeof InterviewRequestSchema>;

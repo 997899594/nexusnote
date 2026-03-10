@@ -8,7 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ChatMessage, LoadingDots } from "@/components/chat/ChatMessage";
 import { OutlinePanel } from "@/components/interview/OutlinePanel";
-import { useInterview } from "@/hooks/useInterview";
+import { type InterviewMode, useInterview } from "@/hooks/useInterview";
 import { cn } from "@/lib/utils";
 import { useInterviewStore } from "@/stores/interview";
 
@@ -60,9 +60,16 @@ const mainContentVariants = {
   },
 };
 
+const modeLabels: Record<InterviewMode, string> = {
+  traditional: "传统访谈",
+  intelligent: "智能访谈",
+};
+
 function InterviewContent() {
   const searchParams = useSearchParams();
   const initialMessage = searchParams.get("msg");
+  const modeParam = searchParams.get("mode");
+  const initialMode: InterviewMode = modeParam === "intelligent" ? "intelligent" : "traditional";
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [input, setInput] = useState("");
@@ -70,6 +77,7 @@ function InterviewContent() {
 
   const interview = useInterview({
     initialMessage: initialMessage || undefined,
+    initialMode,
   });
 
   // 从 store 获取状态
@@ -89,6 +97,9 @@ function InterviewContent() {
   const sendMessage = interview.sendMessage;
   const status = interview.status;
   const isLoading = interview.isLoading;
+  const mode = interview.mode;
+  const setMode = interview.setMode;
+  const pendingModeSwitch = interview.pendingModeSwitch;
 
   const chatMessages = messages.filter((m: UIMessage) => m.role !== "system");
 
@@ -149,48 +160,92 @@ function InterviewContent() {
         className="flex flex-col flex-1 min-w-0 bg-[var(--color-surface)]"
       >
         {/* Header */}
-        <header className="flex items-center gap-4 px-4 md:px-6 py-4 border-b border-[var(--color-border-subtle)]">
-          <Link
-            href="/chat"
-            className="p-2 hover:bg-[var(--color-hover)] rounded-xl transition-colors"
-            aria-label="返回聊天"
-          >
-            <ArrowLeft className="w-5 h-5 text-[var(--color-text-tertiary)]" />
-          </Link>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[var(--color-accent)] flex items-center justify-center">
-              <GraduationCap className="w-5 h-5 text-[var(--color-accent-fg)]" />
-            </div>
-            <div>
-              <h1 className="font-semibold text-[var(--color-text)]">课程访谈</h1>
-              <p className="text-xs text-[var(--color-text-tertiary)]">
-                {interviewCompleted ? "大纲已生成" : "告诉我你想学什么"}
-              </p>
-              {/* Progress indicator */}
-              {!interviewCompleted &&
-                chatMessages.length > 0 &&
-                (() => {
-                  const userMessageCount = chatMessages.filter((m) => m.role === "user").length;
+        <header className="flex items-center justify-between gap-4 px-4 md:px-6 py-4 border-b border-[var(--color-border-subtle)]">
+          <div className="flex items-center gap-4">
+            <Link
+              href="/chat"
+              className="p-2 hover:bg-[var(--color-hover)] rounded-xl transition-colors"
+              aria-label="返回聊天"
+            >
+              <ArrowLeft className="w-5 h-5 text-[var(--color-text-tertiary)]" />
+            </Link>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[var(--color-accent)] flex items-center justify-center">
+                <GraduationCap className="w-5 h-5 text-[var(--color-accent-fg)]" />
+              </div>
+              <div>
+                <h1 className="font-semibold text-[var(--color-text)]">课程访谈</h1>
+                <p className="text-xs text-[var(--color-text-tertiary)]">
+                  {interviewCompleted ? "大纲已生成" : "告诉我你想学什么"}
+                </p>
+                <p className="text-xs text-[var(--color-text-muted)] mt-1">
+                  当前模式：{modeLabels[mode]}
+                </p>
+                {pendingModeSwitch ? (
+                  <p className="text-xs text-[var(--color-accent)] mt-1">
+                    已切换到{modeLabels[pendingModeSwitch]}，下一轮生效
+                  </p>
+                ) : null}
+                {/* Progress indicator */}
+                {!interviewCompleted &&
+                  chatMessages.length > 0 &&
+                  (() => {
+                    const userMessageCount = chatMessages.filter((m) => m.role === "user").length;
 
-                  return (
-                    <div className="flex items-center gap-2 mt-1">
-                      <div className="flex gap-1">
-                        {[1, 2, 3, 4, 5, 6].slice(0, Math.min(userMessageCount, 6)).map((step) => (
-                          <motion.div
-                            key={`progress-dot-${userMessageCount}-${step}`}
-                            initial={{ scale: 0, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent)]"
-                          />
-                        ))}
+                    return (
+                      <div className="flex items-center gap-2 mt-1">
+                        <div className="flex gap-1">
+                          {[1, 2, 3, 4, 5, 6]
+                            .slice(0, Math.min(userMessageCount, 6))
+                            .map((step) => (
+                              <motion.div
+                                key={`progress-dot-${userMessageCount}-${step}`}
+                                initial={{ scale: 0, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent)]"
+                              />
+                            ))}
+                        </div>
+                        <span className="text-xs text-[var(--color-text-muted)]">
+                          第 {userMessageCount} 轮
+                        </span>
                       </div>
-                      <span className="text-xs text-[var(--color-text-muted)]">
-                        第 {userMessageCount} 轮
-                      </span>
-                    </div>
-                  );
-                })()}
+                    );
+                  })()}
+              </div>
             </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-pressed={mode === "traditional"}
+              onClick={() => setMode("traditional")}
+              disabled={isLoading}
+              className={cn(
+                "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors",
+                mode === "traditional"
+                  ? "bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
+                  : "bg-[var(--color-hover)] text-[var(--color-text-secondary)] hover:bg-[var(--color-active)]",
+                isLoading ? "opacity-60 cursor-not-allowed" : "",
+              )}
+            >
+              传统
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === "intelligent"}
+              onClick={() => setMode("intelligent")}
+              disabled={isLoading}
+              className={cn(
+                "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors",
+                mode === "intelligent"
+                  ? "bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
+                  : "bg-[var(--color-hover)] text-[var(--color-text-secondary)] hover:bg-[var(--color-active)]",
+                isLoading ? "opacity-60 cursor-not-allowed" : "",
+              )}
+            >
+              智能
+            </button>
           </div>
         </header>
 

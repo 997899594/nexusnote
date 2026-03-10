@@ -7,12 +7,14 @@
  * 3. 流式输出
  */
 
-import { HumanMessage } from "@langchain/core/messages";
 import { type NextRequest, NextResponse } from "next/server";
 import { db, idempotencyKeys } from "@/db";
-import { createInterviewGraph, type InterviewState } from "@/lib/ai/langgraph/interview";
 import type { InterviewToolContext } from "@/lib/ai/langgraph/interview/tools";
 import { StreamEventSchema } from "@/lib/ai/runtime/contracts";
+import { createInterviewOrchestrator } from "@/lib/ai/runtime/interview/orchestrator";
+import { createIntelligentStrategy } from "@/lib/ai/runtime/interview/strategies/intelligentStrategy";
+import { createTraditionalStrategy } from "@/lib/ai/runtime/interview/strategies/traditionalStrategy";
+import type { InterviewMode } from "@/lib/ai/runtime/interview/types";
 import { InterviewRequestSchema } from "@/lib/ai/validation";
 import { APIError, handleError } from "@/lib/api";
 import { auth } from "@/lib/auth";
@@ -45,7 +47,14 @@ export async function POST(request: NextRequest) {
     }
 
     // 验证请求
-    const { message, threadId, courseId: inputCourseId, idempotencyKey } = validateRequest(body);
+    const {
+      message,
+      threadId,
+      courseId: inputCourseId,
+      idempotencyKey,
+      mode,
+      modeSwitchRequested,
+    } = validateRequest(body);
 
     // ============================================
     // 获取或创建课程，读取 profile
@@ -75,31 +84,19 @@ export async function POST(request: NextRequest) {
     }
 
     // ============================================
-    // 创建 LangGraph
+    // 创建 Interview Runtime Orchestrator
     // ============================================
     const ctx: InterviewToolContext = {
       userId,
       courseId,
     };
 
-    const graph = createInterviewGraph(ctx);
+    const orchestrator = createInterviewOrchestrator({
+      traditional: createTraditionalStrategy(ctx),
+      intelligent: createIntelligentStrategy(),
+    });
 
-    // 准备初始状态
-    const initialState: Partial<InterviewState> = {
-      goal: profile?.goal ?? null,
-      background: profile?.background ?? null,
-      outcome: profile?.outcome ?? null,
-      messages: [new HumanMessage(message)],
-      outline: null,
-      interviewStatus: "collecting",
-    };
-
-    // 配置
-    const config = {
-      configurable: {
-        thread_id: threadId,
-      },
-    };
+    const selectedMode: InterviewMode = mode ?? "traditional";
 
     // ============================================
     // 流式执行
@@ -108,21 +105,35 @@ export async function POST(request: NextRequest) {
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          const graphStream = await graph.stream(initialState, {
-            ...config,
-            streamMode: "values",
-          });
-
-          for await (const event of graphStream) {
-            // 转换事件格式
-            const formattedEvents = formatStreamEvent(event);
-            for (const formatted of formattedEvents) {
-              const safeEvent = StreamEventSchema.parse(formatted);
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify(safeEvent)}\n\n`));
-            }
+          if (modeSwitchRequested) {
+            const modeSwitchEvent = StreamEventSchema.parse({
+              type: "mode.switch",
+              data: {
+                requested: modeSwitchRequested,
+                effectiveFromTurn: 2,
+              },
+            });
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(modeSwitchEvent)}\n\n`));
           }
 
-          // 发送完成事件
+          const runtimeStream = orchestrator.run(selectedMode, {
+            message,
+            threadId,
+            courseId,
+            userId,
+            profile: {
+              goal: profile?.goal ?? null,
+              background: profile?.background ?? null,
+              outcome: profile?.outcome ?? null,
+            },
+            modeSwitchRequested,
+          });
+
+          for await (const event of runtimeStream) {
+            const safeEvent = StreamEventSchema.parse(event);
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(safeEvent)}\n\n`));
+          }
+
           const doneEvent = StreamEventSchema.parse({ type: "done" });
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(doneEvent)}\n\n`));
           controller.close();
@@ -166,6 +177,8 @@ function validateRequest(body: unknown): {
   threadId: string;
   courseId: string | null;
   idempotencyKey?: string;
+  mode: InterviewMode;
+  modeSwitchRequested?: InterviewMode;
 } {
   const parsed = InterviewRequestSchema.safeParse(body);
 
@@ -178,6 +191,8 @@ function validateRequest(body: unknown): {
     threadId: parsed.data.threadId ?? crypto.randomUUID(),
     courseId: parsed.data.courseId ?? null,
     idempotencyKey: parsed.data.idempotencyKey,
+    mode: parsed.data.mode ?? "traditional",
+    modeSwitchRequested: parsed.data.modeSwitchRequested,
   };
 }
 
@@ -198,98 +213,6 @@ async function registerIdempotencyKey(input: {
   } catch {
     return false;
   }
-}
-
-/**
- * 格式化流式事件
- *
- * 将 LangGraph 事件转换为前端期望的格式
- */
-function formatStreamEvent(event: unknown): Array<{ type: string; data: unknown }> {
-  const results: Array<{ type: string; data: unknown }> = [];
-
-  if (!event || typeof event !== "object") {
-    return results;
-  }
-
-  const state = event as Partial<InterviewState>;
-  const messages = state.messages || [];
-  const lastMessage = messages[messages.length - 1];
-
-  if (!lastMessage) {
-    return results;
-  }
-
-  // AI 消息
-  if (lastMessage._getType() === "ai") {
-    const aiMessage = lastMessage as any;
-
-    // 发送文本内容
-    if (aiMessage.content) {
-      results.push({
-        type: "message",
-        data: {
-          role: "assistant",
-          content: aiMessage.content,
-        },
-      });
-    }
-
-    // 发送工具调用
-    if (aiMessage.tool_calls && aiMessage.tool_calls.length > 0) {
-      for (const toolCall of aiMessage.tool_calls) {
-        results.push({
-          type: "tool_call",
-          data: {
-            id: toolCall.id,
-            name: toolCall.name,
-            args: toolCall.args,
-          },
-        });
-      }
-    }
-  }
-
-  // 工具消息
-  if (lastMessage._getType() === "tool") {
-    const toolMessage = lastMessage as any;
-    try {
-      const result = JSON.parse(toolMessage.content);
-      results.push({
-        type: "tool_result",
-        data: {
-          toolName: toolMessage.name,
-          result,
-        },
-      });
-
-      // 如果是 updateProfile 或 confirmOutline，发送状态更新
-      if (result.success) {
-        if (toolMessage.name === "updateProfile" && result.profile) {
-          results.push({
-            type: "state_update",
-            data: {
-              goal: result.profile.goal,
-              background: result.profile.background,
-              outcome: result.profile.outcome,
-            },
-          });
-        } else if (toolMessage.name === "confirmOutline" && result.outline) {
-          results.push({
-            type: "state_update",
-            data: {
-              outline: result.outline,
-              interviewStatus: "completed",
-            },
-          });
-        }
-      }
-    } catch {
-      // 解析失败，跳过
-    }
-  }
-
-  return results;
 }
 
 // ============================================

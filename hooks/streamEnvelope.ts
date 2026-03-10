@@ -1,37 +1,37 @@
-export interface StreamEnvelopeEvent {
-  type: "message" | "tool_call" | "tool_result" | "state_update" | "done" | "error" | "interrupt";
-  data?: unknown;
-}
+import { type StreamEvent, StreamEventSchema } from "@/lib/ai/runtime/contracts";
 
-const ALLOWED_EVENT_TYPES: ReadonlySet<StreamEnvelopeEvent["type"]> = new Set([
-  "message",
-  "tool_call",
-  "tool_result",
-  "state_update",
-  "done",
-  "error",
-  "interrupt",
-]);
+export type StreamEnvelopeEvent = StreamEvent & {
+  eventId?: string;
+};
 
-export function parseSseLine(line: string): StreamEnvelopeEvent | null {
+export function parseSseLine(line: string, seenEventIds?: Set<string>): StreamEnvelopeEvent | null {
   if (!line.startsWith("data:")) return null;
 
   const json = line.slice(5).trim();
   if (!json) return null;
 
   try {
-    const parsed = JSON.parse(json);
-    if (!parsed || typeof parsed !== "object" || !("type" in parsed)) return null;
+    const parsed = JSON.parse(json) as unknown;
+    if (!parsed || typeof parsed !== "object") return null;
 
-    const eventType = (parsed as { type: unknown }).type;
-    if (
-      typeof eventType !== "string" ||
-      !ALLOWED_EVENT_TYPES.has(eventType as StreamEnvelopeEvent["type"])
-    ) {
+    const candidate = parsed as { eventId?: unknown } & Record<string, unknown>;
+
+    if (candidate.eventId !== undefined && typeof candidate.eventId !== "string") {
       return null;
     }
 
-    return parsed as StreamEnvelopeEvent;
+    if (candidate.eventId && seenEventIds) {
+      if (seenEventIds.has(candidate.eventId)) {
+        return null;
+      }
+      seenEventIds.add(candidate.eventId);
+    }
+
+    const event = StreamEventSchema.parse(candidate) as StreamEnvelopeEvent;
+    if (candidate.eventId) {
+      event.eventId = candidate.eventId;
+    }
+    return event;
   } catch {
     return null;
   }
