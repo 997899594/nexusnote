@@ -1,12 +1,14 @@
 /**
- * Interview API - LangGraph 版本
+ * Interview API - LangGraph + AI SDK 版本
  *
  * 2026 架构：
- * 1. 使用 LangGraph StateGraph 替代 AI SDK ToolLoopAgent
- * 2. 支持 PostgreSQL 检查点持久化
- * 3. 流式输出
+ * 1. 后端：LangGraph StateGraph（复杂编排）
+ * 2. 输出：AI SDK UIMessageStream 格式
+ * 3. 前端：AI SDK useChat 消费
  */
 
+import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
+import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db, idempotencyKeys } from "@/db";
 import type { InterviewToolContext } from "@/lib/ai/langgraph/interview/tools";
@@ -99,23 +101,28 @@ export async function POST(request: NextRequest) {
     const selectedMode: InterviewMode = mode ?? "traditional";
 
     // ============================================
-    // 流式执行
+    // 流式执行 - 使用 AI SDK UIMessageStream
     // ============================================
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream({
-      async start(controller) {
+    const stream = createUIMessageStream({
+      async execute({ writer }) {
         try {
+          const messageId = nanoid();
+
+          // 发送模式切换事件（如果有）
           if (modeSwitchRequested) {
-            const modeSwitchEvent = StreamEventSchema.parse({
-              type: "mode.switch",
+            writer.write({
+              type: "data-interview",
               data: {
-                requested: modeSwitchRequested,
-                effectiveFromTurn: 2,
+                type: "mode.switch",
+                data: {
+                  requested: modeSwitchRequested,
+                  effectiveFromTurn: 2,
+                },
               },
             });
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(modeSwitchEvent)}\n\n`));
           }
 
+          // 运行 LangGraph orchestrator
           const runtimeStream = orchestrator.run(selectedMode, {
             message,
             threadId,
@@ -129,23 +136,46 @@ export async function POST(request: NextRequest) {
             modeSwitchRequested,
           });
 
+          // 转换 LangGraph 事件为 AI SDK 格式
           for await (const event of runtimeStream) {
             const safeEvent = StreamEventSchema.parse(event);
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(safeEvent)}\n\n`));
+
+            // 消息事件 - 转换为 text chunk
+            if (safeEvent.type === "message" && safeEvent.data.role === "assistant") {
+              writer.write({
+                type: "text-delta",
+                delta: safeEvent.data.content,
+                id: messageId,
+              });
+            }
+            // 其他事件 - 作为自定义 data 发送
+            else {
+              writer.write({
+                type: "data-interview",
+                data: safeEvent,
+              });
+            }
           }
 
-          const doneEvent = StreamEventSchema.parse({ type: "done" });
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(doneEvent)}\n\n`));
-          controller.close();
+          // 发送完成事件
+          writer.write({
+            type: "data-interview",
+            data: { type: "done" },
+          });
         } catch (error) {
           console.error("[Interview] Stream error:", error);
           const errorMessage = error instanceof Error ? error.message : "Unknown error";
-          const errorEvent = StreamEventSchema.parse({
-            type: "error",
-            data: { message: errorMessage },
+
+          // 发送错误事件
+          writer.write({
+            type: "data-interview",
+            data: {
+              type: "error",
+              data: { message: errorMessage },
+            },
           });
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(errorEvent)}\n\n`));
-          controller.close();
+
+          throw error;
         }
       },
     });
@@ -153,16 +183,13 @@ export async function POST(request: NextRequest) {
     const durationMs = Date.now() - startTime;
     console.log("[Interview]", { durationMs, courseId, threadId });
 
-    const response = new Response(stream, {
+    // 返回 AI SDK 格式的响应
+    return createUIMessageStreamResponse({
+      stream,
       headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache, no-store, must-revalidate",
-        Connection: "keep-alive",
         "X-Course-Id": courseId,
       },
     });
-
-    return response;
   } catch (error) {
     return handleError(error);
   }

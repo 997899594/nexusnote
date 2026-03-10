@@ -1,22 +1,20 @@
 /**
- * useInterview - Interview Hook with Transport + Reducer Architecture
+ * useInterview - AI SDK + Reducer Architecture
  *
- * 2026 Refactored Architecture:
- * - Transport layer: handles SSE streaming, parsing, deduplication
- * - Reducer layer: pure function state machine for domain state
- * - Hook layer: React integration, message accumulation, UI state
+ * 2026 重构架构：
+ * - 前端：AI SDK useChat 消费流
+ * - 后端：LangGraph 输出 AI SDK 格式
+ * - Reducer：处理自定义数据（mode.switch, state.patch 等）
  *
- * Clean separation of concerns:
- * - Transport: network + parsing
- * - Reducer: domain logic
- * - Hook: React + UI
+ * 符合"AI SDK 一把梭"原则
  */
 
-import type { UIMessage } from "ai";
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport, type UIMessage } from "ai";
 import { nanoid } from "nanoid";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { useToast } from "@/components/ui/Toast";
-import { parseApiError } from "@/lib/api/client";
+import type { StreamEvent } from "@/lib/ai/runtime/contracts";
 import { useInterviewStore } from "@/stores/interview";
 import {
   createInitialState,
@@ -24,7 +22,6 @@ import {
   interviewEventReducer,
   resolveModeSelection,
 } from "./interviewEventReducer";
-import { InterviewTransportController } from "./interviewTransport";
 
 // Re-export for external use
 export type { InterviewMode };
@@ -34,19 +31,13 @@ export { resolveModeSelection };
 // Types
 // ============================================
 
-interface LangGraphMessage {
-  id: string;
-  role: "user" | "assistant" | "tool";
-  content: string;
-}
-
 interface UseInterviewOptions {
   initialMessage?: string;
   initialMode?: InterviewMode;
 }
 
 interface UseInterviewReturn {
-  messages: UIMessage[];
+  messages: ReturnType<typeof useChat>["messages"];
   sendMessage: (params: { text: string }) => Promise<void>;
   status: string;
   isLoading: boolean;
@@ -54,28 +45,6 @@ interface UseInterviewReturn {
   mode: InterviewMode;
   setMode: (mode: InterviewMode) => void;
   pendingModeSwitch?: InterviewMode;
-}
-
-// ============================================
-// Helper Functions
-// ============================================
-
-/**
- * Convert internal message to UIMessage format
- */
-function toUIMessage(msg: LangGraphMessage): UIMessage {
-  return {
-    id: msg.id,
-    role: msg.role as "user" | "assistant",
-    parts: [
-      {
-        type: "text" as const,
-        text: msg.content,
-      },
-    ],
-    content: msg.content,
-    createdAt: new Date(),
-  } as UIMessage;
 }
 
 // ============================================
@@ -93,12 +62,9 @@ export function useInterview(options?: UseInterviewOptions): UseInterviewReturn 
     createInitialState,
   );
 
-  // UI state (messages, not in reducer because they're accumulated differently)
-  const [internalMessages, setInternalMessages] = useState<LangGraphMessage[]>([]);
+  // UI state
   const [hasSubmittedTurn, setHasSubmittedTurn] = useState(false);
-
-  // Transport controller (singleton per hook instance)
-  const transportRef = useRef(new InterviewTransportController());
+  const [pendingModeSwitch, setPendingModeSwitch] = useState<InterviewMode | undefined>(undefined);
 
   // Store sync
   const setProfile = useInterviewStore((s) => s.setProfile);
@@ -106,6 +72,65 @@ export function useInterview(options?: UseInterviewOptions): UseInterviewReturn 
   const setCourseId = useInterviewStore((s) => s.setCourseId);
   const setIsOutlineLoading = useInterviewStore((s) => s.setIsOutlineLoading);
   const setInterviewCompleted = useInterviewStore((s) => s.setInterviewCompleted);
+  const courseId = useInterviewStore((s) => s.courseId);
+
+  // Refs for stable references
+  const courseIdRef = useRef<string | null>(null);
+  const modeRef = useRef(domainState.effectiveMode);
+  const pendingModeSwitchRef = useRef(pendingModeSwitch);
+
+  useEffect(() => {
+    courseIdRef.current = courseId;
+  }, [courseId]);
+
+  useEffect(() => {
+    modeRef.current = domainState.effectiveMode;
+  }, [domainState.effectiveMode]);
+
+  useEffect(() => {
+    pendingModeSwitchRef.current = pendingModeSwitch;
+  }, [pendingModeSwitch]);
+
+  // AI SDK useChat
+  const chat = useChat({
+    id: sessionId,
+    transport: new DefaultChatTransport({
+      api: "/api/interview",
+      body: () => ({
+        threadId: sessionId,
+        courseId: courseIdRef.current,
+        mode: modeRef.current,
+        modeSwitchRequested: pendingModeSwitchRef.current,
+      }),
+    }),
+    onData: (dataPart) => {
+      // 处理自定义数据事件 (data-interview)
+      if (dataPart.type === "data-interview") {
+        const eventData = dataPart.data as StreamEvent;
+        // 分发到 reducer
+        dispatch(eventData);
+
+        // 清除 pending mode switch（当收到确认时）
+        if (eventData.type === "mode.switch") {
+          setPendingModeSwitch(undefined);
+        }
+      }
+    },
+    onError: (error: Error) => {
+      console.error("[Interview] Error:", error);
+      addToast(error.message || "发生错误", "error");
+
+      // 分发错误事件
+      dispatch({
+        type: "error",
+        data: { message: error.message || "发生错误" },
+      });
+    },
+    onFinish: () => {
+      // 流结束
+      dispatch({ type: "done" });
+    },
+  });
 
   // Sync domain state to store
   useEffect(() => {
@@ -132,9 +157,7 @@ export function useInterview(options?: UseInterviewOptions): UseInterviewReturn 
     setInterviewCompleted(domainState.interviewCompleted);
   }, [domainState.interviewCompleted, setInterviewCompleted]);
 
-  // Mode selection (UI action, not an event)
-  const [pendingModeSwitch, setPendingModeSwitch] = useState<InterviewMode | undefined>(undefined);
-
+  // Mode selection
   const setMode = (requestedMode: InterviewMode) => {
     const resolved = resolveModeSelection({
       currentMode: domainState.effectiveMode,
@@ -158,94 +181,10 @@ export function useInterview(options?: UseInterviewOptions): UseInterviewReturn 
     }
   };
 
-  // Convert to UIMessage format
-  const messages: UIMessage[] = internalMessages
-    .filter((m): m is LangGraphMessage => m !== null && m.role !== "tool")
-    .map(toUIMessage);
-
-  // Send message
+  // Send message wrapper
   const sendMessage = async (params: { text: string }) => {
-    const content = params.text;
-    const modeSwitchRequested = pendingModeSwitch;
-
-    // Mark as submitted
     setHasSubmittedTurn(true);
-
-    // Add user message
-    const userMessage: LangGraphMessage = {
-      id: nanoid(),
-      role: "user",
-      content,
-    };
-    setInternalMessages((prev) => [...prev, userMessage]);
-
-    try {
-      // Use transport
-      const result = await transportRef.current.send({
-        message: content,
-        threadId: sessionId,
-        courseId: domainState.courseId,
-        mode: domainState.effectiveMode,
-        modeSwitchRequested,
-      });
-
-      // Update courseId if provided
-      if (result.courseId) {
-        setCourseId(result.courseId);
-      }
-
-      // Process events
-      let currentAIMessage: LangGraphMessage | null = null;
-
-      for await (const event of result.events) {
-        // Dispatch to reducer for domain state updates
-        dispatch(event);
-
-        // Handle message accumulation (UI concern, not domain)
-        if (event.type === "message") {
-          const msg = event.data;
-
-          if (msg.role === "assistant") {
-            if (!currentAIMessage) {
-              currentAIMessage = {
-                id: nanoid(),
-                role: "assistant",
-                content: msg.content,
-              };
-              setInternalMessages((prev) => [...prev, currentAIMessage!]);
-            } else {
-              // Stream append
-              const contentToAdd = msg.content;
-              const messageId = currentAIMessage.id;
-              setInternalMessages((prev) =>
-                prev.map((m) =>
-                  m.id === messageId ? { ...m, content: m.content + contentToAdd } : m,
-                ),
-              );
-              currentAIMessage.content += contentToAdd;
-            }
-          }
-        }
-
-        // Clear pending mode switch when confirmed
-        if (event.type === "mode.switch") {
-          setPendingModeSwitch(undefined);
-        }
-      }
-    } catch (error) {
-      console.error("[Interview] Error:", error);
-
-      // Dispatch error event
-      dispatch({
-        type: "error",
-        data: { message: "发生错误" },
-      });
-
-      // Show toast
-      parseApiError(error).then(({ message }) => {
-        addToast(message, "error");
-      });
-    }
+    chat.sendMessage({ text: params.text });
   };
 
   // Auto-send initial message
@@ -268,13 +207,11 @@ export function useInterview(options?: UseInterviewOptions): UseInterviewReturn 
     }
   }, []);
 
-  const isLoading = domainState.status === "submitted" || domainState.status === "streaming";
-
   return {
-    messages,
+    messages: chat.messages,
     sendMessage,
     status: domainState.status,
-    isLoading,
+    isLoading: chat.status === "submitted" || chat.status === "streaming",
     sessionId,
     mode: domainState.effectiveMode,
     setMode,
