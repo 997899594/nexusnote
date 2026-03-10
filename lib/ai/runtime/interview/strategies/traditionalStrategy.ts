@@ -1,7 +1,6 @@
 import { HumanMessage } from "@langchain/core/messages";
 import { createInterviewGraph, type InterviewState } from "@/lib/ai/langgraph/interview";
 import type { InterviewToolContext } from "@/lib/ai/langgraph/interview/tools";
-import { formatGraphStreamEvent } from "@/lib/ai/runtime/interview/streaming";
 import type { InterviewStrategy, StrategyRunInput } from "@/lib/ai/runtime/interview/types";
 
 export interface TraditionalStrategyDeps {
@@ -42,17 +41,77 @@ export function createTraditionalStrategy(
         },
       };
 
-      const graphStream = await graph.stream(initialState, {
+      // 使用 streamEvents 获取 token 级别的流
+      const eventStream = await graph.streamEvents(initialState, {
         ...config,
-        streamMode: "values",
+        version: "v2",
       });
 
-      for await (const event of graphStream) {
-        const formatted = formatGraphStreamEvent(event);
-        for (const streamEvent of formatted) {
-          yield streamEvent;
+      for await (const event of eventStream) {
+        // Token 级别的流式输出
+        if (event.event === "on_chat_model_stream") {
+          const chunk = event.data?.chunk;
+          if (chunk?.content) {
+            yield {
+              type: "message",
+              data: {
+                role: "assistant",
+                content: typeof chunk.content === "string" ? chunk.content : chunk.content[0]?.text || "",
+              },
+            };
+          }
+        }
+
+        // 工具调用事件
+        if (event.event === "on_chat_model_end") {
+          const message = event.data?.output;
+          if (message?.tool_calls && message.tool_calls.length > 0) {
+            for (const toolCall of message.tool_calls) {
+              yield {
+                type: "tool_call",
+                data: {
+                  id: toolCall.id || "",
+                  name: toolCall.name,
+                  args: toolCall.args,
+                },
+              };
+            }
+          }
+        }
+
+        // 工具执行结果
+        if (event.event === "on_tool_end") {
+          const toolName = event.name;
+          const output = event.data?.output;
+
+          // updateProfile 工具
+          if (toolName === "updateProfile") {
+            yield {
+              type: "state.patch",
+              data: {
+                mode: "traditional",
+                profile: {
+                  goal: output?.goal ?? null,
+                  background: output?.background ?? null,
+                  outcome: output?.outcome ?? null,
+                },
+              },
+            };
+          }
+
+          // confirmOutline 工具
+          if (toolName === "confirmOutline") {
+            yield {
+              type: "outline.preview",
+              data: {
+                outline: output?.outline ?? null,
+                version: 1,
+              },
+            };
+          }
         }
       }
     },
   };
 }
+
