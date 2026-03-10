@@ -14,6 +14,10 @@ import { db, idempotencyKeys } from "@/db";
 import type { InterviewToolContext } from "@/lib/ai/langgraph/interview/tools";
 import { StreamEventSchema } from "@/lib/ai/runtime/contracts";
 import { createInterviewOrchestrator } from "@/lib/ai/runtime/interview/orchestrator";
+import {
+  convertLangGraphEventToUIStream,
+  TextStreamManager,
+} from "@/lib/ai/runtime/interview/streamHelpers";
 import { createIntelligentStrategy } from "@/lib/ai/runtime/interview/strategies/intelligentStrategy";
 import { createTraditionalStrategy } from "@/lib/ai/runtime/interview/strategies/traditionalStrategy";
 import type { InterviewMode } from "@/lib/ai/runtime/interview/types";
@@ -107,6 +111,7 @@ export async function POST(request: NextRequest) {
       async execute({ writer }) {
         try {
           const messageId = nanoid();
+          const textManager = new TextStreamManager(writer, messageId);
 
           // 发送模式切换事件（如果有）
           if (modeSwitchRequested) {
@@ -139,23 +144,11 @@ export async function POST(request: NextRequest) {
           // 转换 LangGraph 事件为 AI SDK 格式
           for await (const event of runtimeStream) {
             const safeEvent = StreamEventSchema.parse(event);
-
-            // 消息事件 - 转换为 text chunk
-            if (safeEvent.type === "message" && safeEvent.data.role === "assistant") {
-              writer.write({
-                type: "text-delta",
-                delta: safeEvent.data.content,
-                id: messageId,
-              });
-            }
-            // 其他事件 - 作为自定义 data 发送
-            else {
-              writer.write({
-                type: "data-interview",
-                data: safeEvent,
-              });
-            }
+            convertLangGraphEventToUIStream(safeEvent, textManager, writer);
           }
+
+          // 完成文本流
+          textManager.finish();
 
           // 发送完成事件
           writer.write({
